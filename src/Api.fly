@@ -1,0 +1,377 @@
+namespace registry
+
+import registry.names
+import fly.str
+import fly.json
+import fly.json.JsonValue
+import fly.net.http
+import fly.net.http.Request
+import fly.net.http.Response
+import fly.os.fs
+import fly.os.path
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Api — what the server answers, no sockets: route() takes a request and returns
+// the response. Everything is read only, and open to everyone.
+//
+// For `fly` (0.23.0 and later), which reads a registry named in `registries`:
+//   GET /packages/<name>                         its versions, a JSON array
+//   GET /packages/<name>/<version>               its checksum and its files
+//   GET /packages/<name>/<version>/files/<path>  one file
+//
+// For the pages of the site, JSON:
+//   GET /api/v1/packages?q=<text>&page=<n>       the packages, or those that match
+//   GET /api/v1/packages/<name>                  a package: its versions, who uses it
+//   GET /api/v1/packages/<name>/<version>        a release: dependencies, files
+//
+// Anything else is a file of the site, from the directory `web`: `/` is index.html.
+// HEAD is answered as GET, any other method with 405.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class Api {
+
+    // the packages of a page of /api/v1/packages
+    static const int PER_PAGE = 50
+
+    Catalog catalog
+    string web
+
+    // `catalog` stays the caller's. `web` is the directory of the pages.
+    public Api(const Catalog catalog, const string web) {
+        this.catalog = catalog
+        this.web = web
+    }
+
+    // route — the response to a request. It never fails: what goes wrong is a status.
+    public Response route(const Request q) {
+        Response r = new Response()
+        handle {
+            r = this.answer(q)
+        }
+        if error {
+            r = problem(500, "the server could not answer")
+        }
+        http.setHeader(r, "X-Content-Type-Options", "nosniff")
+        http.setHeader(r, "Referrer-Policy", "no-referrer")
+        return r
+    }
+
+    // answer — route() before the headers every response carries.
+    private Response answer(const Request q) {
+        if q.method != "GET" && q.method != "HEAD" {
+            Response r = problem(405, "method not allowed")
+            http.setHeader(r, "Allow", "GET, HEAD")
+            return r
+        }
+        this.catalog.refresh()
+        if str.startsWith(q.path, "/packages/") {
+            return this.served(str.substring(q.path, 10, str.len(q.path)))
+        }
+        if q.path == "/api/v1/packages" {
+            return this.listed(q)
+        }
+        if str.startsWith(q.path, "/api/v1/packages/") {
+            return this.described(str.substring(q.path, 17, str.len(q.path)))
+        }
+        if q.path == "/api" || str.startsWith(q.path, "/api/") {
+            return problem(404, "not found")
+        }
+        return this.page(q.path)
+    }
+
+    // ── For fly ──────────────────────────────────────────────────────────────
+
+    // served — what `fly` reads: `rest` is what follows /packages/.
+    private Response served(const string rest) {
+        string name = ""
+        string version = ""
+        string tail = ""
+        name, version = names.cut(rest)
+        version, tail = names.cut(version)
+        name = names.decoded(name)
+        version = names.decoded(version)
+        if names.isPackageName(name) == false || (version != "" && names.isVersion(version) == false) {
+            return problem(400, "bad request")
+        }
+        if version == "" {
+            List<Release> all = this.catalog.versionsOf(name)
+            JsonValue list = json.newArray()
+            int i = (int)all.size() - 1
+            while i >= 0 {
+                list.add(all.get(i).version)
+                i = i - 1
+            }
+            delete all
+            return sent(list)
+        }
+        Release r = this.catalog.find(name, version)
+        if r == null {
+            return problem(404, "no release of '{name}' {version}")
+        }
+        if tail == "" {
+            JsonValue o = json.newObject()
+            o.put("name", r.name)
+            o.put("version", r.version)
+            o.put("hash", r.hash)
+            o.put("files", stringsOf(r.files))
+            return sent(o)
+        }
+        if str.startsWith(tail, "files/") == false {
+            return problem(404, "not found")
+        }
+        string file = names.decoded(str.substring(tail, 6, str.len(tail)))
+        if names.isFilePath(file) == false {
+            return problem(400, "bad request")
+        }
+        if r.files.has(file) == false {
+            return problem(404, "'{name}' {version} has no file '{file}'")
+        }
+        string at = path.join(path.join(this.releaseDir(r), "files"), file)
+        return http.reply(200, "application/octet-stream", fs.readBytes(at))
+    }
+
+    // releaseDir — the directory of a release.
+    private string releaseDir(const Release r) {
+        return path.join(path.join(path.join(this.catalog.getRoot(), "packages"), r.name), r.version)
+    }
+
+    // ── For the pages ────────────────────────────────────────────────────────
+
+    // listed — the packages whose name or description holds `q`, case apart, sorted by
+    // name, PER_PAGE a page from page 1.
+    private Response listed(const Request q) {
+        string text = ""
+        string pageText = ""
+        _, text = http.findQueryParam(q, "q")
+        _, pageText = http.findQueryParam(q, "page")
+        text = str.toLower(str.trim(text))
+        int page = 1
+        if pageText != "" {
+            handle {
+                page = str.toInt(pageText)
+            }
+            if error || page < 1 {
+                return problem(400, "'page' is a number from 1")
+            }
+        }
+        JsonValue items = json.newArray()
+        int total = 0
+        int first = (page - 1) * PER_PAGE
+        for name in this.catalog.packageNames() {
+            Release r = this.catalog.latest(name)
+            bool match = text == "" || str.contains(str.toLower(name), text) ||
+                    str.contains(str.toLower(r.text.description), text)
+            if match {
+                if total >= first && total < first + PER_PAGE {
+                    JsonValue o = json.newObject()
+                    o.put("name", r.name)
+                    o.put("version", r.version)
+                    o.put("description", r.text.description)
+                    o.put("time", r.time)
+                    items.add(o)
+                }
+                total = total + 1
+            }
+        }
+        JsonValue o = json.newObject()
+        o.put("query", text)
+        o.put("page", page)
+        o.put("perPage", PER_PAGE)
+        o.put("total", total)
+        o.put("packages", items)
+        return sent(o)
+    }
+
+    // described — a package, or one of its releases: `rest` is what follows
+    // /api/v1/packages/.
+    private Response described(const string rest) {
+        string name = ""
+        string version = ""
+        name, version = names.cut(rest)
+        name = names.decoded(name)
+        version = names.decoded(version)
+        if names.isPackageName(name) == false || (version != "" && names.isVersion(version) == false) {
+            return problem(400, "bad request")
+        }
+        if version == "" {
+            return this.summary(name)
+        }
+        Release r = this.catalog.find(name, version)
+        if r == null {
+            return problem(404, "no release of '{name}' {version}")
+        }
+        return sent(this.releaseJson(r))
+    }
+
+    // summary — a package: what its newest release says of it, its versions, and the
+    // packages that use it.
+    private Response summary(const string name) {
+        List<Release> all = this.catalog.versionsOf(name)
+        if all.size() == 0 {
+            delete all
+            return problem(404, "no package '{name}'")
+        }
+        Release newest = all.get(0)
+        JsonValue o = json.newObject()
+        o.put("name", name)
+        o.put("latest", newest.version)
+        o.put("description", newest.text.description)
+        o.put("license", newest.text.license)
+        o.put("homepage", newest.text.homepage)
+        o.put("repository", newest.text.repository)
+        JsonValue versions = json.newArray()
+        for r in all {
+            JsonValue v = json.newObject()
+            v.put("version", r.version)
+            v.put("time", r.time)
+            versions.add(v)
+        }
+        delete all
+        o.put("versions", versions)
+        JsonValue users = json.newArray()
+        List<Use> uses = this.catalog.usedBy(name)
+        for u in uses {
+            JsonValue v = json.newObject()
+            v.put("name", u.name)
+            v.put("version", u.version)
+            v.put("wants", u.wants)
+            users.add(v)
+        }
+        delete uses
+        o.put("usedBy", users)
+        return sent(o)
+    }
+
+    // releaseJson — everything a page shows of a release. The caller deletes it.
+    private JsonValue releaseJson(const Release r) {
+        JsonValue o = json.newObject()
+        o.put("name", r.name)
+        o.put("version", r.version)
+        o.put("hash", r.hash)
+        o.put("time", r.time)
+        o.put("source", r.source)
+        o.put("url", r.url)
+        o.put("description", r.text.description)
+        o.put("license", r.text.license)
+        o.put("homepage", r.text.homepage)
+        o.put("repository", r.text.repository)
+        o.put("dependencies", this.refsJson(r.text.dependencies, false))
+        o.put("devDependencies", this.refsJson(r.text.devDependencies, false))
+        o.put("locked", this.refsJson(r.text.locked, true))
+        o.put("files", stringsOf(r.files))
+        return o
+    }
+
+    // refsJson — packages a release names, each with `here`: does the server hold it
+    // (`exact`: that version, else the package)?
+    private JsonValue refsJson(const List<PackageRef> refs, const bool exact) {
+        JsonValue list = json.newArray()
+        for d in refs {
+            JsonValue v = json.newObject()
+            v.put("name", d.name)
+            v.put("version", d.version)
+            if exact {
+                v.put("hash", d.hash)
+                v.put("here", this.catalog.find(d.name, d.version) != null)
+            } else {
+                v.put("registry", d.registry)
+                v.put("git", d.git)
+                v.put("path", d.path)
+                v.put("here", d.git == "" && d.path == "" && this.catalog.latest(d.name) != null)
+            }
+            list.add(v)
+        }
+        return list
+    }
+
+    // ── The site ─────────────────────────────────────────────────────────────
+
+    // page — a file of the site: a plain name in `web`, nothing below it.
+    private Response page(const string at) {
+        string file = names.decoded(at)
+        if file == "/" {
+            file = "/index.html"
+        }
+        file = str.substring(file, 1, str.len(file))
+        string type = contentType(file)
+        string full = path.join(this.web, file)
+        if type == "" || isPlainFile(file) == false || path.isFile(full) == false {
+            return http.reply(404, "text/plain; charset=utf-8", "not found\n")
+        }
+        Response r = http.reply(200, type, fs.readBytes(full))
+        http.setHeader(r, "Cache-Control", "no-cache")
+        if str.startsWith(type, "text/html") {
+            string policy = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+            http.setHeader(r, "Content-Security-Policy", "{policy}; form-action 'self'")
+            http.setHeader(r, "X-Frame-Options", "DENY")
+        }
+        return r
+    }
+}
+
+// isPlainFile — a name of a file of the site: letters, digits, '-', '_' and dots, no
+// leading dot, no directory.
+private bool isPlainFile(const string s) {
+    int n = str.len(s)
+    if n == 0 || n > 64 || str.startsWith(s, ".") {
+        return false
+    }
+    for i in 0..n - 1 {
+        int c = str.byteAt(s, i) & 255
+        bool ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 ||
+                c == 95
+        if ok == false {
+            return false
+        }
+    }
+    return true
+}
+
+// contentType — the type of a file of the site, by its extension; "" for one the
+// site does not serve.
+public string contentType(const string file) {
+    string ext = str.toLower(path.ext(file))
+    if ext == ".html" {
+        return "text/html; charset=utf-8"
+    }
+    if ext == ".css" {
+        return "text/css; charset=utf-8"
+    }
+    if ext == ".js" {
+        return "text/javascript; charset=utf-8"
+    }
+    if ext == ".svg" {
+        return "image/svg+xml"
+    }
+    if ext == ".png" {
+        return "image/png"
+    }
+    if ext == ".ico" {
+        return "image/x-icon"
+    }
+    return ""
+}
+
+// stringsOf — a JSON array of the strings of `xs`. The caller deletes it.
+private JsonValue stringsOf(const List<string> xs) {
+    JsonValue list = json.newArray()
+    for x in xs {
+        list.add(x)
+    }
+    return list
+}
+
+// sent — a response that carries `o`, which is deleted.
+private Response sent(JsonValue o) {
+    string text = o.write()
+    delete o
+    Response r = http.reply(200, "application/json", text)
+    http.setHeader(r, "Cache-Control", "no-cache")
+    return r
+}
+
+// problem — a response that tells what went wrong, as { "error": ... }.
+private Response problem(const int status, const string message) {
+    return http.reply(status, "application/json", "\{\"error\":\"{json.escape(message)}\"\}")
+}

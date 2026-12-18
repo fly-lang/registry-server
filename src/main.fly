@@ -1,0 +1,146 @@
+namespace registry
+
+import fly.args.Args
+import fly.str
+import fly.net
+import fly.net.Address
+import fly.net.http.Request
+import fly.net.http.Server
+import fly.os.io
+import fly.os.env
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// main — the command line of registry-server, and the HTTP server around Api.
+//
+//   registry-server [--data DIR] [--web DIR] [--host HOST] [--port PORT] [--check SECONDS]
+//
+// An option it does not know, a missing value, a number out of range or a stray
+// argument stops it with exit code 1 before it listens. The server is
+// fly.net.http.Server: a slow client holds nobody, and the answers are made on one
+// thread, so the catalog is never read and refreshed at once. There is no https on
+// this side: a proxy such as Caddy or nginx goes in front.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// options — the command line of registry-server.
+Args options() {
+    Args a = new Args("registry-server", "Serves the Fly packages of a directory, and pages to browse them")
+    a.option("data", "", "/data", "the directory of the packages: packages/<name>/<version>/")
+    a.option("web", "", "web", "the directory of the pages of the site")
+    a.option("host", "", "0.0.0.0", "the address to listen on")
+    a.option("port", "p", "8080", "the TCP port, 0 for any free one")
+    a.option("check", "", "5", "how often the directory is looked at again, in seconds, from 1 to 3600")
+    a.flag("help", "h", "show this text and stop")
+    return a
+}
+
+// problemIn — read the arguments of the program into `a`: what is wrong with them,
+// "" when nothing is.
+string problemIn(const Args a) {
+    string problem = ""
+    handle {
+        a.parse()
+    }
+    if error {
+        problem = error.message
+    }
+    if problem == "" && a.rest().size() > 0 {
+        problem = "unexpected argument '{a.rest().get(0)}'"
+    }
+    return problem
+}
+
+// numberIn — the number written in `text`, -1 when it is not one from `min` to `max`.
+int numberIn(const string text, const int min, const int max) {
+    int n = -1
+    handle {
+        n = str.toInt(text)
+    }
+    if error || n < min || n > max {
+        return -1
+    }
+    return n
+}
+
+// addressOf — the address `host` is, or is the name of.
+Address addressOf(const string host) {
+    List<Address> found = net.resolve(host)
+    Address address = found.get(0)
+    delete found
+    return address
+}
+
+void main() {
+    Args a = options()
+    string problem = problemIn(a)
+    string usage = a.help()
+    if problem != "" {
+        delete a
+        io.printErrLn("error: {problem} (see registry-server --help)")
+        env.exit(1)
+        return
+    }
+    bool help = a.has("help")
+    string data = a.get("data")
+    string web = a.get("web")
+    string host = a.get("host")
+    string portText = a.get("port")
+    string checkText = a.get("check")
+    delete a
+    if help {
+        io.printLn(usage)
+        return
+    }
+    int port = numberIn(portText, 0, 65535)
+    if port < 0 {
+        io.printErrLn("error: option '--port' needs a number from 0 to 65535")
+        env.exit(1)
+        return
+    }
+    int check = numberIn(checkText, 1, 3600)
+    if check < 0 {
+        io.printErrLn("error: option '--check' needs a number from 1 to 3600")
+        env.exit(1)
+        return
+    }
+
+    Address address = net.anyAddress()
+    handle {
+        address = addressOf(host)
+    }
+    if error {
+        io.printErrLn("error: cannot listen on {host}:{port}: {error.message}")
+        env.exit(1)
+        return
+    }
+    Catalog catalog = new Catalog(data, (long)check * 1000)
+    catalog.verbose = true
+    catalog.reload()
+    Api api = new Api(catalog, web)
+    io.printLn("registry-server")
+    io.printLn("  packages : {data} ({catalog.packageNames().size()} packages)")
+    io.printLn("  pages    : {web}")
+
+    Server server = new Server((const Request q) {
+        return api.route(q)
+    })
+    // a request is a GET: no body to take
+    server.maxHeaders = 16384
+    server.maxBody = 0
+    handle {
+        server.listen(address, port)
+    }
+    bool deaf = error
+    if error {
+        io.printErrLn("error: cannot listen on {host}:{port}: {error.message}")
+    } else {
+        io.printLn("  listen   : {host}:{server.port()}")
+        server.run()
+    }
+    delete server
+    delete api
+    delete catalog
+    if deaf {
+        env.exit(1)
+    }
+}

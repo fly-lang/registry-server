@@ -1,0 +1,26 @@
+import fly.meta.*
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Manifest.fly — registry-server: a server that holds Fly packages for many
+// people, and pages to browse them. Built with the published Fly 0.23.0.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class Manifest : fly.meta.Manifest {
+    string name = "registry-server"
+    string version = "0.1.0"
+    string description = "A registry server for Fly packages, written in Fly"
+    string license = "Apache-2.0"
+    string homepage = "https://flylang.org"
+    string repository = "https://github.com/fly-lang/registry-server"
+    string flyVersion = "0.23.0"
+
+    Profile[] profiles = {
+        { name = "release", optLevel = 2, debugInfo = false, warningsAsErrors = true,
+          debugPrefixMap = "@root=." },
+        { name = "debug", optLevel = 0, debugInfo = true, warningsAsErrors = true }
+    }
+
+    Target[] targets = {
+        { name = "registry-server", artifact = "registry-server", srcDirs = { "src" }, entry = "src/main.fly" }
+    }
+}

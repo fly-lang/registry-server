@@ -1,0 +1,11 @@
+{
+  "name": "util",
+  "version": "1.1.0",
+  "released": true,
+  "type": "",
+  "url": "",
+  "head": "",
+  "hash": "sha256:be753e8a86193e1de9885a9fae2ffea29e2ef5394ae48cb89604fbe5d5c3f0c1",
+  "time": 1797604040,
+  "description": "Small helpers for <strings> & \"text\""
+}

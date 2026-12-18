@@ -1,0 +1,11 @@
+{
+  "name": "mylib",
+  "version": "0.3.0",
+  "released": true,
+  "type": "",
+  "url": "",
+  "head": "",
+  "hash": "sha256:3b1bf53fdec9c2543b4470fe2a72f0846182c8bb655bc299f0888d185f25ab37",
+  "time": 1797604040,
+  "description": "Uses util"
+}

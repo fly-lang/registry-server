@@ -1,0 +1,21 @@
+namespace registry
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PackageRef — a package another one names: a dependency of its Manifest.fly
+// or a line of its Lock.fly.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public struct PackageRef {
+    // the name of the package
+    string name
+    // a version, or what the manifest allows (`^1.2`)
+    string version
+    // the registry it names; empty for the one the manifest chooses
+    string registry
+    // the git repository it comes from, if any
+    string git
+    // the directory it comes from, if any
+    string path
+    // the checksum Lock.fly holds, "sha256:<hex>"
+    string hash
+}

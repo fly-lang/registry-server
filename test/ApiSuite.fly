@@ -1,0 +1,171 @@
+import registry.Api
+import registry.Catalog
+import fly.assert
+import fly.str
+import fly.json
+import fly.json.JsonValue
+import fly.net.http
+import fly.net.http.Request
+import fly.net.http.Response
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ApiSuite — what the server answers, on the releases of test/fixtures/registry
+// and the pages of web/.
+// ─────────────────────────────────────────────────────────────────────────────
+
+suite ApiSuite {
+
+    Catalog catalog
+    Api api
+
+    void setup() {
+        this.catalog = new Catalog("test/fixtures/registry", 1000)
+        this.catalog.reload()
+        this.api = new Api(this.catalog, "web")
+    }
+
+    void teardown() {
+        delete this.api
+        delete this.catalog
+    }
+
+    // get — the response to GET `url`.
+    Response get(const string url) {
+        Request q = new Request()
+        q.method = "GET"
+        q.url = url
+        string p = url
+        string query = ""
+        bool has = false
+        int at = 0
+        has, at = str.find(url, "?")
+        if has {
+            p = str.substring(url, 0, at)
+            query = str.substring(url, at + 1, str.len(url))
+        }
+        q.path = p
+        q.query = query
+        return this.api.route(q)
+    }
+
+    void flyTest() {
+        case "versions, oldest first": {
+            Response r = this.get("/packages/util")
+            assert.assertEqI(r.status, 200, 101)
+            assert.assertStr(r.body, "[\"1.0.0\",\"1.1.0\"]", 102)
+        }
+        case "a release": {
+            Response r = this.get("/packages/util/1.1.0")
+            assert.assertEqI(r.status, 200, 103)
+            JsonValue o = json.parse(r.body)
+            assert.assertStr(o.get("hash").asString(),
+                    "sha256:be753e8a86193e1de9885a9fae2ffea29e2ef5394ae48cb89604fbe5d5c3f0c1", 104)
+            assert.assertEqI(o.get("files").size(), 2, 105)
+            delete o
+        }
+        case "a file": {
+            Response r = this.get("/packages/util/1.1.0/files/src/util/util.fly")
+            assert.assertEqI(r.status, 200, 106)
+            assert.assertTrue(str.contains(r.body, "public int twice"), 107)
+        }
+        case "what is not there": {
+            assert.assertEqI(this.get("/packages/util/9.0.0").status, 404, 108)
+            assert.assertEqI(this.get("/packages/util/1.1.0/files/nothing.fly").status, 404, 109)
+            assert.assertEqI(this.get("/packages/nothing").status, 200, 110)
+            assert.assertStr(this.get("/packages/nothing").body, "[]", 111)
+        }
+        case "what cannot be asked": {
+            assert.assertEqI(this.get("/packages/..").status, 400, 112)
+            assert.assertEqI(this.get("/packages/util/1.1.0/files/../info").status, 400, 113)
+            assert.assertEqI(this.get("/packages/util/1.1.0/files/src%2F..%2F..%2Finfo").status, 400, 114)
+            assert.assertEqI(this.get("/packages/util/1.1.0/other").status, 404, 115)
+        }
+    }
+
+    void listTest() {
+        case "every package": {
+            Response r = this.get("/api/v1/packages")
+            assert.assertEqI(r.status, 200, 201)
+            JsonValue o = json.parse(r.body)
+            assert.assertEqI(o.get("total").asInt(), 2, 202)
+            JsonValue first = o.get("packages").at(0)
+            assert.assertStr(first.get("name").asString(), "mylib", 203)
+            assert.assertStr(o.get("packages").at(1).get("version").asString(), "1.1.0", 204)
+            delete o
+        }
+        case "a search by description, case apart": {
+            JsonValue o = json.parse(this.get("/api/v1/packages?q=HELPERS").body)
+            assert.assertEqI(o.get("total").asInt(), 1, 205)
+            assert.assertStr(o.get("packages").at(0).get("name").asString(), "util", 206)
+            delete o
+        }
+        case "a page past the end, and a page that is not a number": {
+            JsonValue o = json.parse(this.get("/api/v1/packages?page=3").body)
+            assert.assertEqI(o.get("total").asInt(), 2, 207)
+            assert.assertEqI(o.get("packages").size(), 0, 208)
+            delete o
+            assert.assertEqI(this.get("/api/v1/packages?page=x").status, 400, 209)
+            assert.assertEqI(this.get("/api/v1/packages?page=0").status, 400, 210)
+        }
+    }
+
+    void packageTest() {
+        case "a package": {
+            Response r = this.get("/api/v1/packages/util")
+            assert.assertEqI(r.status, 200, 301)
+            JsonValue o = json.parse(r.body)
+            assert.assertStr(o.get("latest").asString(), "1.1.0", 302)
+            assert.assertStr(o.get("description").asString(), "Small helpers for <strings> & \"text\"", 303)
+            assert.assertEqI(o.get("versions").size(), 2, 304)
+            assert.assertStr(o.get("usedBy").at(0).get("name").asString(), "mylib", 305)
+            delete o
+        }
+        case "a release": {
+            Response r = this.get("/api/v1/packages/mylib/0.3.0")
+            assert.assertEqI(r.status, 200, 306)
+            JsonValue o = json.parse(r.body)
+            JsonValue dep = o.get("dependencies").at(0)
+            assert.assertStr(dep.get("name").asString(), "util", 307)
+            assert.assertTrue(dep.get("here").asBool(), 308)
+            JsonValue locked = o.get("locked").at(0)
+            assert.assertStr(locked.get("version").asString(), "1.1.0", 309)
+            assert.assertTrue(locked.get("here").asBool(), 310)
+            assert.assertEqI(o.get("files").size(), 3, 311)
+            delete o
+        }
+        case "what is not there": {
+            assert.assertEqI(this.get("/api/v1/packages/nothing").status, 404, 312)
+            assert.assertEqI(this.get("/api/v1/packages/util/9.0.0").status, 404, 313)
+            assert.assertEqI(this.get("/api/v1/packages/a%2Fb").status, 400, 314)
+            assert.assertEqI(this.get("/api/v2/packages").status, 404, 315)
+        }
+    }
+
+    void siteTest() {
+        case "the pages": {
+            Response r = this.get("/")
+            assert.assertEqI(r.status, 200, 401)
+            assert.assertStr(http.header(r, "Content-Type"), "text/html; charset=utf-8", 402)
+            assert.assertTrue(str.contains(http.header(r, "Content-Security-Policy"), "default-src 'self'"), 403)
+            assert.assertEqI(this.get("/package.html").status, 200, 404)
+            assert.assertStr(http.header(this.get("/app.js"), "Content-Type"), "text/javascript; charset=utf-8", 405)
+            assert.assertEqI(this.get("/style.css").status, 200, 406)
+        }
+        case "nothing else": {
+            assert.assertEqI(this.get("/../Manifest.fly").status, 404, 407)
+            assert.assertEqI(this.get("/%2E%2E/Manifest.fly").status, 404, 408)
+            assert.assertEqI(this.get("/.hidden.html").status, 404, 409)
+            assert.assertEqI(this.get("/nothing.html").status, 404, 410)
+            assert.assertEqI(this.get("/index.fly").status, 404, 411)
+        }
+        case "only GET and HEAD": {
+            Request q = new Request()
+            q.method = "POST"
+            q.path = "/packages/util"
+            Response r = this.api.route(q)
+            assert.assertEqI(r.status, 405, 412)
+            assert.assertStr(http.header(r, "Allow"), "GET, HEAD", 413)
+            assert.assertStr(http.header(r, "X-Content-Type-Options"), "nosniff", 414)
+        }
+    }
+}

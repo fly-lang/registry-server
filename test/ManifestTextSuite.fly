@@ -1,0 +1,53 @@
+import registry.ManifestText
+import registry.PackageRef
+import fly.assert
+import fly.os.fs
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ManifestTextSuite — what the server reads of a Manifest.fly and a Lock.fly:
+// the texts of test/fixtures/text.
+// ─────────────────────────────────────────────────────────────────────────────
+
+suite ManifestTextSuite {
+
+    void manifestTest() {
+        case "metadata and dependencies": {
+            ManifestText t = new ManifestText(fs.readBytes("test/fixtures/text/Manifest.fly.txt"), "")
+            assert.assertStr(t.name, "app", 101)
+            assert.assertStr(t.version, "1.2.0", 102)
+            assert.assertStr(t.description, "A \"quoted\" app\tok", 103)
+            assert.assertStr(t.license, "MIT", 104)
+            assert.assertEqI((int)t.dependencies.size(), 3, 105)
+            PackageRef first = t.dependencies.get(0)
+            assert.assertStr(first.name, "json", 106)
+            assert.assertStr(first.version, "^1.0", 107)
+            PackageRef billing = t.dependencies.get(1)
+            assert.assertStr(billing.registry, "corp", 108)
+            PackageRef util = t.dependencies.get(2)
+            assert.assertStr(util.git, "https://github.com/acme/util", 109)
+            assert.assertEqI((int)t.devDependencies.size(), 1, 110)
+            assert.assertStr(t.devDependencies.get(0).path, "../local", 111)
+            assert.assertEqI((int)t.locked.size(), 0, 112)
+            delete t
+        }
+        case "not Fly": {
+            ManifestText t = new ManifestText("\{\{\{ \"unclosed", "new Dependency(")
+            assert.assertStr(t.name, "", 113)
+            assert.assertEqI((int)t.dependencies.size(), 0, 114)
+            delete t
+        }
+    }
+
+    void lockTest() {
+        case "locked packages": {
+            ManifestText t = new ManifestText("", fs.readBytes("test/fixtures/text/Lock.fly.txt"))
+            assert.assertEqI((int)t.locked.size(), 2, 201)
+            PackageRef first = t.locked.get(0)
+            assert.assertStr(first.name, "util", 202)
+            assert.assertStr(first.version, "1.1.0", 203)
+            assert.assertStr(first.hash, "sha256:be75", 204)
+            assert.assertStr(t.locked.get(1).name, "json", 205)
+            delete t
+        }
+    }
+}

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Fly package</title>
+    <link rel="stylesheet" href="/style.css">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <script src="/app.js" defer></script>
+</head>
+<body data-page="package">
+    <header class="top">
+        <a class="brand" href="/"><img src="/favicon.svg" alt="" width="28" height="28"> Fly packages</a>
+    </header>
+    <main>
+        <p id="problem" class="problem" hidden></p>
+        <article id="package" hidden>
+            <h1><span id="name"></span> <span id="version" class="version"></span></h1>
+            <p id="description" class="lead"></p>
+            <dl id="facts" class="facts"></dl>
+
+            <section>
+                <h2>Use it</h2>
+                <p class="muted">In the <code>Manifest.fly</code> of a project:</p>
+                <pre id="usage"></pre>
+            </section>
+
+            <div class="columns">
+                <section>
+                    <h2>Dependencies</h2>
+                    <p class="muted">What its <code>Manifest.fly</code> asks for.</p>
+                    <ul id="dependencies" class="refs"></ul>
+                    <h3>Every package it builds with</h3>
+                    <p class="muted">The versions its <code>Lock.fly</code> holds, the dependencies of the
+                        dependencies included.</p>
+                    <ul id="locked" class="refs"></ul>
+                    <h3>Development dependencies</h3>
+                    <ul id="devDependencies" class="refs"></ul>
+                </section>
+                <section>
+                    <h2>Used by</h2>
+                    <p class="muted">The packages here whose newest version that does asks for it.</p>
+                    <ul id="usedBy" class="refs"></ul>
+                    <h2>Versions</h2>
+                    <ul id="versions" class="refs"></ul>
+                </section>
+            </div>
+
+            <section>
+                <h2>Files</h2>
+                <p class="muted">Checksum <code id="hash"></code></p>
+                <ul id="files" class="files"></ul>
+            </section>
+        </article>
+    </main>
+    <footer class="bottom">
+        <span>A registry of <a href="https://flylang.org">Fly</a> packages, served by
+            <a href="https://github.com/fly-lang/registry-server">registry-server</a>.</span>
+    </footer>
+</body>
+</html>

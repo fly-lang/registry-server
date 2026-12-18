@@ -1,0 +1,15 @@
+namespace registry
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Use — a package that depends on another: its newest version that asks for
+// it, and what that version asks for.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public struct Use {
+    // the package that depends on the other
+    string name
+    // its newest version that does
+    string version
+    // the version of the other it asks for (`^1.2`)
+    string wants
+}

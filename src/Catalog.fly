@@ -1,0 +1,422 @@
+namespace registry
+
+import registry.names
+import fly.str
+import fly.hash
+import fly.json
+import fly.json.JsonValue
+import fly.os.io
+import fly.os.fs
+import fly.os.fs.DirEntry
+import fly.os.fs.Stat
+import fly.os.path
+import fly.os.time
+import fly.os.time.Time
+import fly.data.List
+import fly.data.Map
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Catalog — the packages the server holds, read from a directory laid out as the
+// local registry of `fly` 0.23.0 lays out its own:
+//
+//   <root>/packages/<name>/<version>/info     what the release is (JSON)
+//   <root>/packages/<name>/<version>/files/   its files: Manifest.fly, Lock.fly, src/…
+//
+// A release copied from `~/.flylang/registry/packages/<name>/<version>` is one the
+// server takes. Nothing here writes the directory.
+//
+// refresh() looks at the directory again when `checkMs` have passed since it last
+// did: the `info` file of each release, its size and its time of change. A release
+// that is new, or whose `info` changed, is read whole, and taken only when its files
+// have the checksum its `info` names: one still being copied is not shown. One that
+// was refused is tried again after REFUSED_MS. A release that is gone is dropped.
+//
+// One thread uses a Catalog: what refresh() drops it deletes, so a Release found
+// before a refresh() is not to be kept after it.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class Catalog {
+
+    static const long REFUSED_MS = 30000
+    // the largest Manifest.fly or Lock.fly read, and the largest `info`
+    static const ulong MAX_TEXT = 1048576
+
+    string root
+    long checkMs
+    // a line on stdout for each release taken
+    public bool verbose
+    Time checked
+    bool everChecked
+    // "<name>/<version>" → the release
+    Map<string, Release> releases = new Map<string, Release>()
+    // "<name>/<version>" → the stamp of a release that was refused, and when
+    Map<string, string> refusedStamp = new Map<string, string>()
+    Map<string, Time> refusedAt = new Map<string, Time>()
+    // the names of the packages, sorted byte by byte
+    List<string> known = new List<string>()
+
+    public Catalog(const string root, const long checkMs) {
+        this.root = root
+        this.checkMs = checkMs
+    }
+
+    delete() {
+        this.dropAll(this.releases)
+        delete this.releases
+        delete this.refusedStamp
+        delete this.refusedAt
+        delete this.known
+    }
+
+    public string getRoot() {
+        return this.root
+    }
+
+    // ── Reading ──────────────────────────────────────────────────────────────
+
+    // packageNames — the names of the packages, sorted. The list stays the catalog's.
+    public List<string> packageNames() {
+        return this.known
+    }
+
+    // find — the release of this name and version; null when it is not here.
+    public Release find(const string name, const string version) {
+        bool found = false
+        Release r = null
+        found, r = this.releases.find("{name}/{version}")
+        if found {
+            return r
+        }
+        return null
+    }
+
+    // versionsOf — the releases of a package, the newest first; none for a package that
+    // is not here. The caller deletes the list, not the releases.
+    public List<Release> versionsOf(const string name) {
+        List<Release> found = new List<Release>()
+        if names.isPackageName(name) == false {
+            return found
+        }
+        List<Release> all = this.releases.values()
+        for r in all {
+            if r.name == name {
+                found.add(r)
+            }
+        }
+        delete all
+        found.sort((const Release a, const Release b) {
+            return names.compareVersions(b.version, a.version)
+        })
+        return found
+    }
+
+    // latest — the newest release of a package; null when it has none.
+    public Release latest(const string name) {
+        List<Release> all = this.versionsOf(name)
+        Release r = null
+        if all.size() > 0 {
+            r = all.get(0)
+        }
+        delete all
+        return r
+    }
+
+    // usedBy — the packages whose Manifest.fly asks for `name`, sorted by name: for
+    // each, its newest version that does. The caller deletes the list.
+    public List<Use> usedBy(const string name) {
+        List<Use> found = new List<Use>()
+        for other in this.known {
+            if other != name {
+                List<Release> all = this.versionsOf(other)
+                bool done = false
+                for r in all {
+                    if done == false && r.dependsOn(name) {
+                        Use u = {name = other, version = r.version, wants = r.wants(name)}
+                        found.add(u)
+                        done = true
+                    }
+                }
+                delete all
+            }
+        }
+        return found
+    }
+
+    // ── Refreshing ───────────────────────────────────────────────────────────
+
+    // refresh — look at the directory again, when `checkMs` have passed since the last time.
+    public void refresh() {
+        if this.everChecked && time.durationMillis(time.since(this.checked)) < this.checkMs {
+            return
+        }
+        this.reload()
+    }
+
+    // reload — look at the directory now.
+    public void reload() {
+        this.checked = time.monotonic()
+        this.everChecked = true
+        Map<string, string> stamps = this.stampsOf()
+        Map<string, Release> kept = new Map<string, Release>()
+        List<string> keys = stamps.keys()
+        for key in keys {
+            string stamp = stamps.get(key)
+            bool had = false
+            Release old = null
+            had, old = this.releases.find(key)
+            if had && old.stamp == stamp {
+                kept.put(key, old)
+                this.releases.remove(key)
+            } elsif this.mayTry(key, stamp) {
+                Release r = this.load(key, stamp)
+                if r != null {
+                    kept.put(key, r)
+                    this.refusedStamp.remove(key)
+                    this.refusedAt.remove(key)
+                }
+            }
+        }
+        delete keys
+        delete stamps
+        this.dropAll(this.releases)
+        delete this.releases
+        this.releases = kept
+        this.listNames()
+    }
+
+    // mayTry — may the release `key`, with its `info` as `stamp`, be read? Not when it
+    // was refused as it is, less than REFUSED_MS ago.
+    private bool mayTry(const string key, const string stamp) {
+        bool refused = false
+        string was = ""
+        refused, was = this.refusedStamp.find(key)
+        if refused == false || was != stamp {
+            return true
+        }
+        Time at = this.refusedAt.get(key)
+        return time.durationMillis(time.since(at)) >= REFUSED_MS
+    }
+
+    // stampsOf — "<name>/<version>" → the size and time of change of its `info`, for
+    // every release of the directory whose name and version the server takes. The
+    // caller deletes the map.
+    private Map<string, string> stampsOf() {
+        Map<string, string> stamps = new Map<string, string>()
+        string packages = path.join(this.root, "packages")
+        List<DirEntry> pkgs = dirsIn(packages)
+        for p in pkgs {
+            if names.isPackageName(p.name) {
+                string dir = path.join(packages, p.name)
+                List<DirEntry> versions = dirsIn(dir)
+                for v in versions {
+                    string info = path.join(path.join(dir, v.name), "info")
+                    if names.isVersion(v.name) && path.isFile(info) {
+                        Stat s = new Stat()
+                        bool seen = true
+                        handle {
+                            s = fs.stat(info)
+                        }
+                        if error {
+                            seen = false
+                        }
+                        if seen {
+                            stamps.put("{p.name}/{v.name}", "{s.size}:{s.mtime_sec}:{s.mtime_nsec}")
+                        }
+                    }
+                }
+                delete versions
+            }
+        }
+        delete pkgs
+        return stamps
+    }
+
+    // load — read the release `key` whole; null, and a line on stderr, when it cannot
+    // be taken.
+    private Release load(const string key, const string stamp) {
+        string name = ""
+        string version = ""
+        name, version = names.cut(key)
+        Release r = new Release(name, version)
+        r.stamp = stamp
+        handle {
+            this.fill(r)
+        }
+        if error {
+            io.printErrLn("registry-server: {name} {version} is not taken: {error.message}")
+            delete r
+            this.refusedStamp.put(key, stamp)
+            this.refusedAt.put(key, time.monotonic())
+            return null
+        }
+        if this.verbose {
+            io.printLn("registry-server: {name} {version}")
+        }
+        return r
+    }
+
+    // fill — read the `info`, the files and their checksum, Manifest.fly and Lock.fly
+    // of `r`. It fails when one cannot be read, or the checksum is not the one `info` names.
+    private void fill(const Release r) {
+        string dir = path.join(path.join(path.join(this.root, "packages"), r.name), r.version)
+        JsonValue info = json.parse(readText(path.join(dir, "info")))
+        handle {
+            if info.isObject() == false {
+                fail 1, "its info is not a JSON object"
+            }
+            if textIn(info, "name") != r.name || textIn(info, "version") != r.version {
+                fail 1, "its info names another package"
+            }
+            r.hash = textIn(info, "hash")
+            r.source = textIn(info, "type")
+            r.url = textIn(info, "url")
+            r.time = numberIn(info, "time")
+        }
+        delete info
+        if error {
+            fail error
+        }
+        string files = path.join(dir, "files")
+        List<string> found = filesIn(files)
+        delete r.files
+        r.files = found
+        string sum = hashOf(files, r.files)
+        if sum != r.hash {
+            fail 1, "its files have the checksum {sum}, its info names {r.hash}"
+        }
+        string manifest = ""
+        string lock = ""
+        if r.files.has("Manifest.fly") {
+            manifest = readText(path.join(files, "Manifest.fly"))
+        }
+        if r.files.has("Lock.fly") {
+            lock = readText(path.join(files, "Lock.fly"))
+        }
+        ManifestText text = new ManifestText(manifest, lock)
+        delete r.text
+        r.text = text
+    }
+
+    // listNames — the names of the packages of `releases`, sorted.
+    private void listNames() {
+        this.known.clear()
+        List<Release> all = this.releases.values()
+        for r in all {
+            if this.known.has(r.name) == false {
+                this.known.add(r.name)
+            }
+        }
+        delete all
+        this.known.sort((const string a, const string b) {
+            return str.compare(a, b)
+        })
+    }
+
+    // dropAll — delete every release of `m`, and empty it.
+    private void dropAll(const Map<string, Release> m) {
+        List<Release> all = m.values()
+        for r in all {
+            delete r
+        }
+        delete all
+        m.clear()
+    }
+}
+
+// ── Files ────────────────────────────────────────────────────────────────────
+
+// dirsIn — the directories in `dir`, none when it is not one. The caller deletes the list.
+private List<DirEntry> dirsIn(const string dir) {
+    List<DirEntry> found = new List<DirEntry>()
+    if path.isDir(dir) == false {
+        return found
+    }
+    List<DirEntry> entries = fs.dirRead(dir)
+    for e in entries {
+        if e.stat.is_dir != 0 {
+            found.add(e)
+        }
+    }
+    delete entries
+    return found
+}
+
+// readText — the bytes of a file of at most MAX_TEXT bytes.
+private string readText(const string file) {
+    if fs.size(file) > Catalog.MAX_TEXT {
+        fail 1, "'{path.basename(file)}' is larger than {Catalog.MAX_TEXT} bytes"
+    }
+    return fs.readBytes(file)
+}
+
+// filesIn — the files below `dir`, each as its path from there with '/' between the
+// parts, sorted byte by byte; a link is not a file of a package. The caller deletes
+// the list.
+public List<string> filesIn(const string dir) {
+    List<string> found = new List<string>()
+    handle {
+        walk(dir, "", found)
+    }
+    if error {
+        delete found
+        fail error
+    }
+    found.sort((const string a, const string b) {
+        return str.compare(a, b)
+    })
+    return found
+}
+
+// walk — add to `found` the files below `dir`, their paths starting with `prefix`.
+private void walk(const string dir, const string prefix, const List<string> found) {
+    List<DirEntry> entries = fs.dirRead(dir)
+    handle {
+        for e in entries {
+            string rel = e.name
+            if prefix != "" {
+                rel = "{prefix}/{e.name}"
+            }
+            if e.stat.is_dir != 0 {
+                walk(path.join(dir, e.name), rel, found)
+            } elsif e.stat.is_file != 0 {
+                found.add(rel)
+            }
+        }
+    }
+    delete entries
+    if error {
+        fail error
+    }
+}
+
+// hashOf — the checksum of the files of a package, as `fly` works it out: the path
+// and the SHA-256 of each, in the order of filesIn(), "sha256:<hex>".
+public string hashOf(const string dir, const List<string> files) {
+    string lines = ""
+    for f in files {
+        lines += "{f}\n{hash.sha256File(path.join(dir, f))}\n"
+    }
+    return hash.sha256String(lines)
+}
+
+// textIn — the string member `key` of an object, "" when it has none.
+private string textIn(const JsonValue o, const string key) {
+    if o.has(key) {
+        JsonValue v = o.get(key)
+        if v.isString() {
+            return v.asString()
+        }
+    }
+    return ""
+}
+
+// numberIn — the number member `key` of an object, 0 when it has none.
+private long numberIn(const JsonValue o, const string key) {
+    if o.has(key) {
+        JsonValue v = o.get(key)
+        if v.isNumber() {
+            return v.asLong()
+        }
+    }
+    return 0
+}

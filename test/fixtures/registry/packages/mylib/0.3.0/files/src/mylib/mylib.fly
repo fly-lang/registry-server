@@ -1,0 +1,7 @@
+namespace mylib
+
+import util
+
+public int four() {
+    return util.twice(2)
+}

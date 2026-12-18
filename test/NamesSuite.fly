@@ -1,0 +1,61 @@
+import registry.names
+import fly.assert
+
+// ─────────────────────────────────────────────────────────────────────────────
+// NamesSuite — the names, versions and file paths the server takes, and the
+// order of versions.
+// ─────────────────────────────────────────────────────────────────────────────
+
+suite NamesSuite {
+
+    void packageNameTest() {
+        case "plain names": {
+            assert.assertTrue(names.isPackageName("json"), 101)
+            assert.assertTrue(names.isPackageName("my-lib_2.x"), 102)
+        }
+        case "refused names": {
+            assert.assertFalse(names.isPackageName(""), 103)
+            assert.assertFalse(names.isPackageName("-x"), 104)
+            assert.assertFalse(names.isPackageName("a/b"), 105)
+            assert.assertFalse(names.isPackageName(".."), 106)
+            assert.assertFalse(names.isPackageName("con"), 107)
+            assert.assertFalse(names.isPackageName("lpt1.txt"), 108)
+            assert.assertFalse(names.isPackageName("a+b"), 109)
+        }
+    }
+
+    void versionTest() {
+        case "versions": {
+            assert.assertTrue(names.isVersion("1.2.3"), 201)
+            assert.assertTrue(names.isVersion("1.0.0+build"), 202)
+            assert.assertFalse(names.isVersion("1.0/2"), 203)
+            assert.assertFalse(names.isVersion(""), 204)
+        }
+        case "order": {
+            assert.assertTrue(names.compareVersions("1.10.0", "1.9.0") > 0, 205)
+            assert.assertTrue(names.compareVersions("v2", "1.0") > 0, 206)
+            assert.assertTrue(names.compareVersions("1.0", "1.0.0") < 0, 207)
+            assert.assertTrue(names.compareVersions("1.0.0", "1.0.0-RC1") < 0, 208)
+        }
+    }
+
+    void filePathTest() {
+        case "paths": {
+            assert.assertTrue(names.isFilePath("src/a/b.fly"), 301)
+            assert.assertFalse(names.isFilePath("../x"), 302)
+            assert.assertFalse(names.isFilePath("a//b"), 303)
+            assert.assertFalse(names.isFilePath("a\\b"), 304)
+            assert.assertFalse(names.isFilePath("C:x"), 305)
+            assert.assertFalse(names.isFilePath("/abs"), 306)
+        }
+        case "cut and decoded": {
+            string a = ""
+            string b = ""
+            a, b = names.cut("util/1.0.0/files/x")
+            assert.assertStr(a, "util", 307)
+            assert.assertStr(b, "1.0.0/files/x", 308)
+            assert.assertStr(names.decoded("a%2Fb"), "a/b", 309)
+            assert.assertStr(names.decoded("bad%zz"), "bad%zz", 310)
+        }
+    }
+}

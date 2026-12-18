@@ -1,0 +1,17 @@
+import fly.meta.*
+
+// string description = "a comment is not read"
+class Manifest : fly.meta.Manifest {
+    string name = "app"
+    string version = "1.2.0"
+    string description = "A \"quoted\" app\tok"
+    string license = "MIT"
+    /* string license = "GPL" */
+    Registry[] registries = { { name = "corp", url = "https://fly.corp.example" } }
+    Dependency[] dependencies = {
+        new Dependency("json", "^1.0"),
+        new Dependency("billing", "2.4.1", "corp"),
+        new Dependency("util", "v1.0.0", "", "https://github.com/acme/util")
+    }
+    Dependency[] devDependencies = { new Dependency("local", "", "", "", "../local") }
+}

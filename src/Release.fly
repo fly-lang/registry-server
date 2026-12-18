@@ -1,0 +1,60 @@
+namespace registry
+
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Release — one version of a package the server holds: what its `info` file
+// says, what its Manifest.fly and Lock.fly say, and the paths of its files.
+// The Catalog makes it and deletes it.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class Release {
+
+    public string name
+    public string version
+    // the checksum of its files, "sha256:<hex>", checked when it was read
+    public string hash
+    // where the local registry that made it got it: "" for a release made there,
+    // "git" or "fly-registry" for one it downloaded
+    public string source
+    public string url
+    // when the local registry stored it, in seconds since 1970
+    public long time
+    // the size and the time of change of its `info` file, when it was read
+    public string stamp
+    // its Manifest.fly and its Lock.fly
+    public ManifestText text = new ManifestText("", "")
+    // its files, each as its path from files/ with '/' between the parts, sorted
+    public List<string> files = new List<string>()
+
+    public Release(const string name, const string version) {
+        this.name = name
+        this.version = version
+    }
+
+    delete() {
+        delete this.text
+        delete this.files
+    }
+
+    // dependsOn — does its Manifest.fly ask for the package `name`?
+    public bool dependsOn(const string name) {
+        for d in this.text.dependencies {
+            if d.name == name {
+                return true
+            }
+        }
+        return false
+    }
+
+    // wants — what its Manifest.fly asks of the package `name`: the version, or ""
+    // when it does not ask for it.
+    public string wants(const string name) {
+        for d in this.text.dependencies {
+            if d.name == name {
+                return d.version
+            }
+        }
+        return ""
+    }
+}

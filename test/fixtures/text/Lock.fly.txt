@@ -1,0 +1,10 @@
+namespace pkg.lock
+import fly.meta.*
+
+class Lockfile : fly.meta.Lockfile {
+  string format = "2"
+  LockedPackage[] packages = {
+    new LockedPackage("util", "1.1.0", "sha256:be75"),
+    new LockedPackage("json", "1.2.0", "sha256:9f2c")
+  }
+}

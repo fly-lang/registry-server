@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Fly packages</title>
+    <link rel="stylesheet" href="/style.css">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <script src="/app.js" defer></script>
+</head>
+<body data-page="index">
+    <header class="top">
+        <a class="brand" href="/"><img src="/favicon.svg" alt="" width="28" height="28"> Fly packages</a>
+    </header>
+    <main>
+        <form class="search" action="/" method="get" role="search">
+            <label for="q" class="hidden">Search packages</label>
+            <input id="q" name="q" type="search" placeholder="Search packages by name or description" autocomplete="off">
+            <button type="submit">Search</button>
+        </form>
+        <p id="summary" class="muted" aria-live="polite"></p>
+        <ul id="packages" class="packages"></ul>
+        <nav id="pager" class="pager" aria-label="Pages"></nav>
+    </main>
+    <footer class="bottom">
+        <span>A registry of <a href="https://flylang.org">Fly</a> packages, served by
+            <a href="https://github.com/fly-lang/registry-server">registry-server</a>.</span>
+    </footer>
+</body>
+</html>

@@ -1,0 +1,148 @@
+import registry.Catalog
+import registry.Release
+import registry.Use
+import fly.assert
+import fly.os.fs
+import fly.os.fs.DirEntry
+import fly.os.path
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CatalogSuite — the catalog of a directory: the releases `fly release` 0.23.0
+// made in test/fixtures/registry, and copies of it changed on purpose.
+// ─────────────────────────────────────────────────────────────────────────────
+
+suite CatalogSuite {
+
+    void readTest() {
+        case "packages and versions": {
+            Catalog c = new Catalog("test/fixtures/registry", 1000)
+            c.reload()
+            List<string> all = c.packageNames()
+            assert.assertEqI((int)all.size(), 2, 101)
+            assert.assertStr(all.get(0), "mylib", 102)
+            assert.assertStr(all.get(1), "util", 103)
+            List<Release> versions = c.versionsOf("util")
+            assert.assertEqI((int)versions.size(), 2, 104)
+            assert.assertStr(versions.get(0).version, "1.1.0", 105)
+            assert.assertStr(versions.get(1).version, "1.0.0", 106)
+            delete versions
+            assert.assertStr(c.latest("util").version, "1.1.0", 107)
+            assert.assertTrue(c.latest("nothing") == null, 108)
+            assert.assertTrue(c.find("util", "9.9.9") == null, 109)
+            delete c
+        }
+        case "what a release says": {
+            Catalog c = new Catalog("test/fixtures/registry", 1000)
+            c.reload()
+            Release r = c.find("mylib", "0.3.0")
+            assert.assertStr(r.text.description, "Uses util", 110)
+            assert.assertStr(r.text.homepage, "https://example.org/mylib", 111)
+            assert.assertEqI((int)r.text.dependencies.size(), 1, 112)
+            assert.assertStr(r.text.dependencies.get(0).version, "^1.0", 113)
+            assert.assertEqI((int)r.text.locked.size(), 1, 114)
+            assert.assertStr(r.text.locked.get(0).version, "1.1.0", 115)
+            assert.assertTrue(r.files.has("src/mylib/mylib.fly"), 116)
+            assert.assertEqI((int)r.files.size(), 3, 117)
+            assert.assertTrue(r.time > 0, 118)
+            delete c
+        }
+        case "used by": {
+            Catalog c = new Catalog("test/fixtures/registry", 1000)
+            c.reload()
+            List<Use> uses = c.usedBy("util")
+            assert.assertEqI((int)uses.size(), 1, 119)
+            Use u = uses.get(0)
+            assert.assertStr(u.name, "mylib", 120)
+            assert.assertStr(u.version, "0.3.0", 121)
+            assert.assertStr(u.wants, "^1.0", 122)
+            delete uses
+            List<Use> none = c.usedBy("mylib")
+            assert.assertEqI((int)none.size(), 0, 123)
+            delete none
+            delete c
+        }
+        case "no directory": {
+            Catalog c = new Catalog("test/fixtures/not-there", 1000)
+            c.reload()
+            assert.assertEqI((int)c.packageNames().size(), 0, 124)
+            delete c
+        }
+    }
+
+    void refuseTest() {
+        case "a changed file": {
+            string root = copyOfFixture()
+            fs.writeStr(path.join(root, "packages/util/1.0.0/files/src/util/util.fly"), "changed\n", 420)
+            Catalog c = new Catalog(root, 1000)
+            c.reload()
+            assert.assertTrue(c.find("util", "1.0.0") == null, 201)
+            assert.assertTrue(c.find("util", "1.1.0") != null, 202)
+            delete c
+            fs.dirDeleteAll(root)
+        }
+        case "an info that names another package": {
+            string root = copyOfFixture()
+            string info = path.join(root, "packages/util/1.0.0/info")
+            fs.writeStr(info, "\{\"name\": \"other\", \"version\": \"1.0.0\"\}", 420)
+            Catalog c = new Catalog(root, 1000)
+            c.reload()
+            assert.assertTrue(c.find("util", "1.0.0") == null, 203)
+            delete c
+            fs.dirDeleteAll(root)
+        }
+        case "names the server does not take": {
+            string root = copyOfFixture()
+            fs.rename(path.join(root, "packages/util"), path.join(root, "packages/-util"))
+            Catalog c = new Catalog(root, 1000)
+            c.reload()
+            assert.assertEqI((int)c.packageNames().size(), 1, 204)
+            delete c
+            fs.dirDeleteAll(root)
+        }
+    }
+
+    void changeTest() {
+        case "a release added and one removed": {
+            string root = copyOfFixture()
+            fs.rename(path.join(root, "packages/util/1.1.0"), path.join(root, "util-1.1.0"))
+            Catalog c = new Catalog(root, 1000)
+            c.reload()
+            assert.assertStr(c.latest("util").version, "1.0.0", 301)
+            fs.rename(path.join(root, "util-1.1.0"), path.join(root, "packages/util/1.1.0"))
+            c.reload()
+            assert.assertStr(c.latest("util").version, "1.1.0", 302)
+            fs.dirDeleteAll(path.join(root, "packages/mylib"))
+            c.reload()
+            assert.assertEqI((int)c.packageNames().size(), 1, 303)
+            List<Use> none = c.usedBy("util")
+            assert.assertEqI((int)none.size(), 0, 304)
+            delete none
+            delete c
+            fs.dirDeleteAll(root)
+        }
+    }
+}
+
+// copyOfFixture — a copy of test/fixtures/registry, which the caller deletes.
+private string copyOfFixture() {
+    string root = fs.tempDir(".fly", "registry-server-test-")
+    copyTree("test/fixtures/registry", root)
+    return root
+}
+
+// copyTree — copy what `from` holds into the directory `to`.
+private void copyTree(const string from, const string to) {
+    List<DirEntry> entries = fs.dirRead(from)
+    for e in entries {
+        string a = path.join(from, e.name)
+        string b = path.join(to, e.name)
+        if e.stat.is_dir != 0 {
+            fs.dirCreateAll(b, 493)
+            copyTree(a, b)
+        } else {
+            fs.copy(a, b)
+        }
+    }
+    delete entries
+}

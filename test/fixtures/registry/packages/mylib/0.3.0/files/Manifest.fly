@@ -1,0 +1,13 @@
+import fly.meta.*
+
+// a library that uses util
+class Manifest : fly.meta.Manifest {
+    string name = "mylib"
+    string version = "0.3.0"
+    string description = "Uses util"
+    string homepage = "https://example.org/mylib"
+    Dependency[] dependencies = {
+        new Dependency("util", "^1.0")
+    }
+    Target[] targets = { { name = "mylib", lib = "static", srcDirs = { "src" } } }
+}

@@ -1,0 +1,227 @@
+:root {
+    --ink: #1d2330;
+    --muted: #5d6677;
+    --line: #dfe3ea;
+    --paper: #ffffff;
+    --soft: #f5f7fa;
+    --accent: #2f6fde;
+    --bad: #b3261e;
+    color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --ink: #e6e9ef;
+        --muted: #9aa3b2;
+        --line: #2e3442;
+        --paper: #151922;
+        --soft: #1c212c;
+        --accent: #7aa7ff;
+        --bad: #ff8a80;
+    }
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--ink);
+    background: var(--paper);
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+}
+
+a {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+a:hover {
+    text-decoration: underline;
+}
+
+code, pre {
+    font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+    font-size: 0.92em;
+}
+
+pre {
+    background: var(--soft);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 0.8rem 1rem;
+    overflow-x: auto;
+}
+
+.top, .bottom {
+    padding: 0.8rem 1.5rem;
+    border-bottom: 1px solid var(--line);
+}
+
+.bottom {
+    border-top: 1px solid var(--line);
+    border-bottom: 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 600;
+    color: var(--ink);
+    font-size: 1.1rem;
+}
+
+main {
+    flex: 1;
+    width: 100%;
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 1.5rem;
+}
+
+.hidden {
+    position: absolute;
+    left: -9999px;
+}
+
+.search {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+
+.search input {
+    flex: 1;
+    padding: 0.6rem 0.8rem;
+    font: inherit;
+    color: inherit;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+}
+
+.search button, .pager a {
+    padding: 0.6rem 1rem;
+    font: inherit;
+    color: #fff;
+    background: var(--accent);
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.muted {
+    color: var(--muted);
+}
+
+.problem {
+    color: var(--bad);
+}
+
+.packages {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.packages li {
+    padding: 0.8rem 0;
+    border-bottom: 1px solid var(--line);
+}
+
+.packages .name {
+    font-weight: 600;
+    font-size: 1.05rem;
+}
+
+.version {
+    color: var(--muted);
+    font-weight: normal;
+    margin-left: 0.4rem;
+}
+
+.pager {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 1rem;
+}
+
+h1 {
+    margin: 0 0 0.3rem;
+}
+
+h2 {
+    font-size: 1.15rem;
+    margin: 1.6rem 0 0.3rem;
+}
+
+h3 {
+    font-size: 1rem;
+    margin: 1.2rem 0 0.3rem;
+}
+
+.lead {
+    font-size: 1.1rem;
+    margin-top: 0;
+}
+
+.facts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.2rem 1rem;
+    margin: 0;
+}
+
+.facts dt {
+    color: var(--muted);
+}
+
+.facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.columns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 2rem;
+}
+
+@media (max-width: 720px) {
+    .columns {
+        grid-template-columns: 1fr;
+    }
+}
+
+.refs, .files {
+    list-style: none;
+    padding: 0;
+    margin: 0.3rem 0;
+}
+
+.refs li, .files li {
+    padding: 0.2rem 0;
+}
+
+.refs .note {
+    color: var(--muted);
+    font-size: 0.9rem;
+    margin-left: 0.4rem;
+}
+
+.files {
+    columns: 2;
+    font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+    font-size: 0.9rem;
+}
+
+.current {
+    font-weight: 600;
+}

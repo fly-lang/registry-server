@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  FLY_VERSION: "0.23.0"
+  FLY_SHA256: e24739037a8e0f9679cc35a8f06a9994b6280cd3564b55171e0092cfe1963304
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Fly ${{ env.FLY_VERSION }}
+        run: |
+          curl -fsSL -o fly.tar.gz \
+            "https://github.com/fly-lang/fly/releases/download/v${FLY_VERSION}/fly-${FLY_VERSION}-linux-x86_64.tar.gz"
+          echo "${FLY_SHA256}  fly.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/fly"
+          tar -xzf fly.tar.gz -C "$RUNNER_TEMP/fly"
+          rm fly.tar.gz
+          echo "$RUNNER_TEMP/fly/bin" >> "$GITHUB_PATH"
+
+      - name: Test
+        run: fly test
+
+      - name: Build
+        run: fly build --profile release
+
+  image:
+    name: Docker image (built, not published)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t registry-server:ci .
+
+      - name: Start it on the test packages
+        run: |
+          docker run -d --init --name registry -p 8080:8080 \
+            -v "$PWD/test/fixtures/registry:/data:ro" registry-server:ci
+          for i in $(seq 1 30); do
+            curl -fs http://127.0.0.1:8080/api/v1/packages > /dev/null && break
+            sleep 1
+          done
+
+      - name: Ask it
+        run: |
+          set -x
+          curl -fs http://127.0.0.1:8080/packages/util | grep -q '"1.1.0"'
+          curl -fs http://127.0.0.1:8080/api/v1/packages | grep -q '"total":2'
+          curl -fs http://127.0.0.1:8080/api/v1/packages/util | grep -q '"usedBy":\[{"name":"mylib"'
+          curl -fs http://127.0.0.1:8080/ | grep -q '<title>Fly packages</title>'
+          docker image ls registry-server:ci
+
+      - name: Logs
+        if: always()
+        run: docker logs registry || true

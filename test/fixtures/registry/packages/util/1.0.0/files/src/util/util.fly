@@ -1,0 +1,5 @@
+namespace util
+
+public int twice(const int n) {
+    return n * 2
+}

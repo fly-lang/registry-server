@@ -1,0 +1,10 @@
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "util"
+    string version = "1.0.0"
+    string description = "Small helpers for <strings> & \"text\""
+    string license = "MIT"
+    string repository = "https://github.com/example/util"
+    Target[] targets = { { name = "util", lib = "static", srcDirs = { "src" } } }
+}
